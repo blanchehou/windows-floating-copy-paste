@@ -1,0 +1,21 @@
+# Codex 本機工作與備份資料
+.codex/
+.agents/
+
+# 私密環境與登入資料
+.env
+.env.*
+.clasprc.json
+*credentials*.json
+*token*
+*secret*
+*.key
+*.pem
+
+# 常見暫存與套件資料
+node_modules/
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store
+*.lnk
