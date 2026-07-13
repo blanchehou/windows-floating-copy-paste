@@ -41,7 +41,7 @@ public static class WindowHelper
 
             <Grid Grid.Row="0" Background="Transparent" Name="TitleBar">
                 <TextBlock Text="複製／貼上" FontSize="12" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
-                <TextBlock Name="StatusText" Text="就緒" FontSize="9" Foreground="#2563EB"
+                <TextBlock Name="StatusText" Text="" FontSize="9" Foreground="#2563EB"
                            HorizontalAlignment="Right" Margin="0,0,25,0" VerticalAlignment="Center"/>
                 <Button Name="CloseButton" Content="×" Width="22" Height="22" HorizontalAlignment="Right"
                         FontSize="15" Foreground="#64748B" Background="Transparent" BorderThickness="0" Cursor="Hand"/>
@@ -78,6 +78,19 @@ $statusText = $window.FindName('StatusText')
 $script:lastTargetWindow = [IntPtr]::Zero
 $currentProcessId = [uint32]$PID
 
+$statusTimer = New-Object Windows.Threading.DispatcherTimer
+$statusTimer.Interval = [TimeSpan]::FromSeconds(5)
+$statusTimer.Add_Tick({
+    $statusText.Text = ''
+    $statusTimer.Stop()
+})
+
+function Show-Status([string]$message) {
+    $statusTimer.Stop()
+    $statusText.Text = $message
+    $statusTimer.Start()
+}
+
 function Update-TargetWindow {
     $foregroundWindow = [WindowHelper]::GetForegroundWindow()
     if ($foregroundWindow -eq [IntPtr]::Zero) { return }
@@ -91,14 +104,14 @@ function Update-TargetWindow {
 
 function Send-Shortcut([string]$shortcut, [string]$successMessage) {
     if ($script:lastTargetWindow -eq [IntPtr]::Zero) {
-        $statusText.Text = '請先點一下要操作的視窗'
+        Show-Status '請先點一下要操作的視窗'
         return
     }
 
     [void][WindowHelper]::SetForegroundWindow($script:lastTargetWindow)
     Start-Sleep -Milliseconds 120
     [System.Windows.Forms.SendKeys]::SendWait($shortcut)
-    $statusText.Text = $successMessage
+    Show-Status $successMessage
 }
 
 $targetTimer = New-Object Windows.Threading.DispatcherTimer
@@ -124,5 +137,8 @@ $window.Add_SourceInitialized({
     $window.Top = $workArea.Top + (($workArea.Height - $window.Height) / 2)
 })
 
-$window.Add_Closed({ $targetTimer.Stop() })
+$window.Add_Closed({
+    $targetTimer.Stop()
+    $statusTimer.Stop()
+})
 [void]$window.ShowDialog()
