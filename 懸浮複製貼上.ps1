@@ -1,5 +1,6 @@
 ﻿Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 
 Add-Type @"
 using System;
@@ -15,6 +16,12 @@ public static class WindowHelper
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
 }
 "@
 
@@ -25,7 +32,7 @@ public static class WindowHelper
         WindowStyle="None"
         ResizeMode="NoResize"
         Topmost="True"
-        ShowInTaskbar="True"
+        ShowInTaskbar="False"
         Background="Transparent"
         AllowsTransparency="True"
         Opacity="0.72">
@@ -43,7 +50,7 @@ public static class WindowHelper
                 <TextBlock Text="複製／貼上" FontSize="12" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
                 <TextBlock Name="StatusText" Text="" FontSize="9" Foreground="#2563EB"
                            HorizontalAlignment="Right" Margin="0,0,25,0" VerticalAlignment="Center"/>
-                <Button Name="CloseButton" Content="×" Width="22" Height="22" HorizontalAlignment="Right"
+                <Button Name="CloseButton" Content="×" ToolTip="隱藏到右下角" Width="22" Height="22" HorizontalAlignment="Right"
                         FontSize="15" Foreground="#64748B" Background="Transparent" BorderThickness="0" Cursor="Hand"/>
             </Grid>
 
@@ -76,6 +83,7 @@ $titleBar = $window.FindName('TitleBar')
 $statusText = $window.FindName('StatusText')
 
 $script:lastTargetWindow = [IntPtr]::Zero
+$script:windowHandle = [IntPtr]::Zero
 $currentProcessId = [uint32]$PID
 
 $statusTimer = New-Object Windows.Threading.DispatcherTimer
@@ -89,6 +97,18 @@ function Show-Status([string]$message) {
     $statusTimer.Stop()
     $statusText.Text = $message
     $statusTimer.Start()
+}
+
+function Show-ToolWindow {
+    if (-not $window.IsVisible) {
+        $window.Show()
+    }
+    $window.WindowState = [System.Windows.WindowState]::Normal
+    [void]$window.Activate()
+}
+
+function Hide-ToolWindow {
+    $window.Hide()
 }
 
 function Update-TargetWindow {
@@ -119,12 +139,40 @@ $targetTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $targetTimer.Add_Tick({ Update-TargetWindow })
 $targetTimer.Start()
 
+$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$showTrayItem = $trayMenu.Items.Add('顯示懸浮工具')
+$hideTrayItem = $trayMenu.Items.Add('隱藏懸浮工具')
+[void]$trayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$exitTrayItem = $trayMenu.Items.Add('完全結束')
+
+$trayIcon = New-Object System.Windows.Forms.NotifyIcon
+$trayIcon.Icon = [System.Drawing.SystemIcons]::Application
+$trayIcon.Text = '複製貼上小工具'
+$trayIcon.ContextMenuStrip = $trayMenu
+$trayIcon.Visible = $true
+
+$showTrayItem.Add_Click({ Show-ToolWindow })
+$hideTrayItem.Add_Click({ Hide-ToolWindow })
+$exitTrayItem.Add_Click({ $window.Close() })
+$trayIcon.Add_MouseClick({
+    param($sender, $eventArgs)
+    if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        if ($window.IsVisible) {
+            Hide-ToolWindow
+        }
+        else {
+            Show-ToolWindow
+        }
+    }
+})
+
 $copyButton.Add_Click({ Send-Shortcut '^c' '已複製' })
 $pasteButton.Add_Click({ Send-Shortcut '^v' '已貼上' })
-$closeButton.Add_Click({ $window.Close() })
+$closeButton.Add_Click({ Hide-ToolWindow })
 $titleBar.Add_MouseLeftButtonDown({
-    if ($_.LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
-        $window.DragMove()
+    if ($script:windowHandle -ne [IntPtr]::Zero) {
+        [void][WindowHelper]::ReleaseCapture()
+        [void][WindowHelper]::SendMessage($script:windowHandle, 0x00A1, [IntPtr]2, [IntPtr]::Zero)
     }
 })
 
@@ -132,6 +180,7 @@ $window.Add_MouseEnter({ $window.Opacity = 0.92 })
 $window.Add_MouseLeave({ $window.Opacity = 0.72 })
 
 $window.Add_SourceInitialized({
+    $script:windowHandle = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
     $workArea = [System.Windows.SystemParameters]::WorkArea
     $window.Left = $workArea.Right - $window.Width - 20
     $window.Top = $workArea.Top + (($workArea.Height - $window.Height) / 2)
@@ -140,5 +189,10 @@ $window.Add_SourceInitialized({
 $window.Add_Closed({
     $targetTimer.Stop()
     $statusTimer.Stop()
+    $trayIcon.Visible = $false
+    $trayIcon.Dispose()
+    $trayMenu.Dispose()
+    $window.Dispatcher.InvokeShutdown()
 })
-[void]$window.ShowDialog()
+$window.Show()
+[System.Windows.Threading.Dispatcher]::Run()
