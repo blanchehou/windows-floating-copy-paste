@@ -22,6 +22,12 @@ public static class WindowHelper
 
     [DllImport("user32.dll")]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint virtualKey);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }
 "@
 
@@ -84,6 +90,9 @@ $statusText = $window.FindName('StatusText')
 
 $script:lastTargetWindow = [IntPtr]::Zero
 $script:windowHandle = [IntPtr]::Zero
+$script:windowSource = $null
+$script:hotkeyId = 1
+$script:hotkeyRegistered = $false
 $currentProcessId = [uint32]$PID
 
 $statusTimer = New-Object Windows.Threading.DispatcherTimer
@@ -109,6 +118,22 @@ function Show-ToolWindow {
 
 function Hide-ToolWindow {
     $window.Hide()
+}
+
+$script:hotkeyHook = [System.Windows.Interop.HwndSourceHook]{
+    param([IntPtr]$hwnd, [int]$message, [IntPtr]$wParam, [IntPtr]$lParam, [ref]$handled)
+
+    if ($message -eq 0x0312 -and $wParam.ToInt32() -eq $script:hotkeyId) {
+        if ($window.IsVisible) {
+            Hide-ToolWindow
+        }
+        else {
+            Show-ToolWindow
+        }
+        $handled.Value = $true
+    }
+
+    return [IntPtr]::Zero
 }
 
 function Update-TargetWindow {
@@ -140,6 +165,9 @@ $targetTimer.Add_Tick({ Update-TargetWindow })
 $targetTimer.Start()
 
 $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$hotkeyTrayItem = $trayMenu.Items.Add('快捷鍵：Win + F2')
+$hotkeyTrayItem.Enabled = $false
+[void]$trayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $showTrayItem = $trayMenu.Items.Add('顯示懸浮工具')
 $hideTrayItem = $trayMenu.Items.Add('隱藏懸浮工具')
 [void]$trayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
@@ -181,6 +209,15 @@ $window.Add_MouseLeave({ $window.Opacity = 0.72 })
 
 $window.Add_SourceInitialized({
     $script:windowHandle = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
+    $script:windowSource = [System.Windows.Interop.HwndSource]::FromHwnd($script:windowHandle)
+    $script:windowSource.AddHook($script:hotkeyHook)
+    $hotkeyModifiers = 0x0008 -bor 0x4000
+    $script:hotkeyRegistered = [WindowHelper]::RegisterHotKey($script:windowHandle, $script:hotkeyId, $hotkeyModifiers, 0x71)
+    if (-not $script:hotkeyRegistered) {
+        $trayIcon.BalloonTipTitle = '快捷鍵無法啟用'
+        $trayIcon.BalloonTipText = 'Win + F2 已被其他程式使用。'
+        $trayIcon.ShowBalloonTip(5000)
+    }
     $workArea = [System.Windows.SystemParameters]::WorkArea
     $window.Left = $workArea.Right - $window.Width - 20
     $window.Top = $workArea.Top + (($workArea.Height - $window.Height) / 2)
@@ -189,6 +226,13 @@ $window.Add_SourceInitialized({
 $window.Add_Closed({
     $targetTimer.Stop()
     $statusTimer.Stop()
+    if ($script:hotkeyRegistered) {
+        [void][WindowHelper]::UnregisterHotKey($script:windowHandle, $script:hotkeyId)
+        $script:hotkeyRegistered = $false
+    }
+    if ($null -ne $script:windowSource) {
+        $script:windowSource.RemoveHook($script:hotkeyHook)
+    }
     $trayIcon.Visible = $false
     $trayIcon.Dispose()
     $trayMenu.Dispose()
